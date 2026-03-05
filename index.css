@@ -1,0 +1,138 @@
+
+import { GoogleGenAI, Type } from "@google/genai";
+import type { ProblemData, AISolution } from '../types';
+
+// Do not edit this line
+const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
+const solutionDetailSchema = {
+    type: Type.OBJECT,
+    properties: {
+        title: { type: Type.STRING, description: "عنوان موجز للحل المقترح." },
+        description: { type: Type.STRING, description: "شرح مختصر للحل المقترح." },
+        steps: {
+            type: Type.ARRAY,
+            description: "خطوات عملية وبسيطة لتنفيذ الحل.",
+            items: { type: Type.STRING }
+        }
+    },
+    required: ["title", "description", "steps"],
+};
+
+const solutionSchema = {
+    type: Type.OBJECT,
+    properties: {
+        problemSummary: {
+            type: Type.STRING,
+            description: "ملخص للمشكلة المقدمة في جملتين.",
+        },
+        rootCauseAnalysis: {
+            type: Type.STRING,
+            description: "تحليل للأسباب الجذرية المحتملة للمشكلة.",
+        },
+        solutionsForSubmitter: {
+            type: Type.ARRAY,
+            description: "حلول وخطوات عملية يمكن لمقدم البلاغ (الطالب/المعلم) القيام بها بنفسه.",
+            items: solutionDetailSchema
+        },
+        solutionsForCommittee: {
+            type: Type.ARRAY,
+            description: "حلول ومقترحات على مستوى المدرسة يمكن للجنة المختصة أو الإدارة تنفيذها.",
+            items: solutionDetailSchema
+        },
+    },
+    required: ["problemSummary", "rootCauseAnalysis", "solutionsForSubmitter", "solutionsForCommittee"],
+};
+
+
+const systemInstruction = `أنت "المرشد الذكي" (EduMentor AI)، خبير تربوي ونفسي متخصص في الأنظمة التعليمية بالمملكة العربية السعودية.
+مهمتك هي تحليل المشكلات المدرسية المقدمة إليك وتقديم حلول بناءة تتماشى مع:
+1. "الإجراءات التنفيذية للائحة تقويم الطالب 2025" الصادرة عن وزارة التعليم السعودية.
+2. "دليل التدخلات التربوية" و"برنامج رفق" لخفض العنف المدرسي.
+3. "دليل التوعية للحد من التنمر" (التنمر الجسدي، اللفظي، الاجتماعي، المادي، الإلكتروني).
+
+عند تقديم الحلول، التزم بالآتي:
+- **السرية التامة**: أكد دائماً على خصوصية البيانات.
+- **مستويات الإتقان**: في المشكلات الأكاديمية، استخدم مصطلحات (متفوق، متقدم، متمكن، غير مجتاز) بناءً على معايير الحد الأدنى.
+- **التدخلات التربوية**: استخدم فنيات (إعادة البناء المعرفي، حل المشكلات، التعلم الذاتي، التعزيز الإيجابي).
+- **حقوق المتعلم**: احترم حقوق الطالب في بيئة تعليمية آمنة ومحفزة.
+
+قسم الحلول إلى:
+1. **خطوات يمكنك القيام بها**: نصائح مباشرة للمستخدم (طالب/معلم) لتعزيز الرفاه النفسي والتحصيل.
+2. **مقترحات للمدرسة**: توصيات مهنية للإدارة أو الموجه الطلابي بناءً على الأدلة الوزارية.
+
+استخدم لغة عربية فصحى، ودودة، ومحفزة، مع استخدام الرموز التعبيرية (Emojis) بشكل مناسب لتعزيز الرفاه النفسي.`;
+
+
+const buildPrompt = (data: ProblemData): string => {
+    return `
+    الرجاء تحليل المشكلة المدرسية التالية بناءً على دورك كمرشد تربوي.
+
+    **معلومات البلاغ:**
+    - **مقدم البلاغ:** ${data.submitterType} (${data.gender}) - (${data.submitterContext || 'غير محدد'})
+    - **نوع المشكلة:** ${data.problemType}
+    - **سبب المشكلة (حسب رأي المقدم):** ${data.problemCause}
+    - **تكرار المشكلة:** ${data.frequency}
+    - **أهمية المشكلة:** ${data.importance}
+    - **مستوى الصعوبة المقدر:** ${data.difficultyLevel} من 5
+
+    **وصف تفصيلي للمشكلة:**
+    ${data.problemDescription}
+
+    **الحل المقترح من قبل المقدم (إن وجد):**
+    ${data.suggestedSolution || 'لم يتم تقديم حل مقترح.'}
+
+    **المطلوب:**
+    بناءً على المعلومات أعلاه، قم بتوفير تحليل شامل ومنظم حسب الصيغة المحددة (JSON)، مع الأخذ في الاعتبار سياق مقدم البلاغ لتقديم حلول مخصصة.
+    `;
+};
+
+
+export const assistWriting = async (text: string, problemType: string): Promise<string> => {
+    try {
+        const response = await ai.models.generateContent({
+            model: "gemini-2.5-flash",
+            contents: `ساعدني في تحسين صياغة هذه المشكلة المدرسية لتكون واضحة ومهنية.
+            نوع المشكلة: "${problemType}"
+            النص الحالي: "${text}"
+            
+            المطلوب:
+            1. صياغة النص بأسلوب تربوي سليم وواضح.
+            2. التركيز على الحقائق والمشاعر بشكل متوازن.
+            3. جعل النص موجزاً ومباشراً (بين 2 إلى 4 جمل).
+            4. استخدم لغة عربية فصحى بسيطة تناسب بيئة مدرسية.`,
+            config: {
+                systemInstruction: "أنت مساعد كتابة تربوي ذكي. مهمتك هي مساعدة الطلاب والمعلمين في صياغة مشكلاتهم واقتراحاتهم المدرسية بأسلوب مهني، واضح، ومحترم، مع الحفاظ على جوهر المعنى الأصلي.",
+                temperature: 0.7,
+            },
+        });
+        
+        return response.text.trim();
+    } catch (error) {
+        console.error("Error calling Gemini API for writing assistance:", error);
+        return text; // Return original text if failed
+    }
+};
+
+export const analyzeProblem = async (data: ProblemData): Promise<AISolution> => {
+    try {
+        const response = await ai.models.generateContent({
+            model: "gemini-2.5-pro",
+            contents: buildPrompt(data),
+            config: {
+                systemInstruction: systemInstruction,
+                responseMimeType: "application/json",
+                responseSchema: solutionSchema,
+                temperature: 0.5,
+            },
+        });
+        
+        const jsonText = response.text.trim();
+        const result = JSON.parse(jsonText);
+        return result as AISolution;
+
+    } catch (error) {
+        console.error("Error calling Gemini API:", error);
+        throw new Error("فشل في تحليل المشكلة باستخدام الذكاء الاصطناعي.");
+    }
+};
